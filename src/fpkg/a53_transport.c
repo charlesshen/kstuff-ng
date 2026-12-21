@@ -2124,9 +2124,9 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         address > UINT64_MAX - size)
         return -1;
     /* This reader serves only the dispatch snapshot. The handler's fixed-size
-     * log spill lands at the end of the requested range. Keep the read inside
-     * the dispatch table's loader_el3_data segment and place the spill in the
-     * following gap; longer reads across multiple devkit segments time out. */
+     * log spill lands at the end of the requested range. On devkit 13.60 use
+     * the large gap before the a53.elf image, not the page tail next to a
+     * loaded loader segment. */
     if (address != table_publish_pa - MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX ||
         size != MSGBUF_NEW_TABLE_SNAPSHOT_SIZE) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read 0x%llx+0x%x has no safe landing\n",
@@ -2135,7 +2135,7 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
     }
     uint64_t landing = profile->worker_va + 0x87f00000ULL;
     if (g_target == FPKG_TARGET_DEVKIT && firmware == 0x13600000U)
-        landing = data_va + 0x2220U + 0x87f00000ULL;
+        landing = 0x880fff70ULL;
     if (landing < address + size) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF landing "
                     "does not cover the dispatch snapshot\n");
@@ -2143,7 +2143,7 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
     }
     const uint64_t wanted = landing - address;
     const int dma_read = kread64_checked(g_size_slot, &dma_size);
-    if (wanted > 0x10000U || dma_read != 0 ||
+    if (wanted > 0x100000U || dma_read != 0 ||
         dma_size < PAYLOAD_OFF + wanted + 0x100U) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read bounds: wanted=0x%llx "
                "dma_rc=%d dma_size=0x%llx\n",
