@@ -126,6 +126,14 @@ static int msgbuf_install(void *context,
     uint8_t *blob = NULL;
     uint8_t *deci_payload = NULL;
     int result = FPKG_PATCH_FAILURE;
+    klog_printf("kstuff-ng: diag: msgbuf_install begin fw=0x%08x target=%s "
+                "worker_va=0x%llx entry_va=0x%llx worker_pa=0x%llx "
+                "publish_pa=0x%llx\n",
+                profile->firmware, fpkg_patch_target_name(profile->target),
+                (unsigned long long)profile->worker_va,
+                (unsigned long long)profile->dispatch_entry_va,
+                (unsigned long long)worker_pa,
+                (unsigned long long)publish_pa);
     if (!fpkg_bootstrap_profile_valid(
             profile->worker_va, worker_pa, profile->handler_va,
             dispatch_pa, upload_size, 1) ||
@@ -149,14 +157,18 @@ static int msgbuf_install(void *context,
         klog_printf("kstuff-ng: fpkg: [!] MDSR did not stabilize before GET_MSGBUF\n");
         return FPKG_PATCH_FAILURE;
     }
+    klog_printf("kstuff-ng: diag: wait_quiet returned OK\n");
     deci_payload = malloc(request_bytes);
     if (!deci_payload ||
         read_dispatch_window(profile, publish_pa,
             deci_payload + sizeof(struct fpkg_bootstrap_deci_plan)) != 0)
         goto out;
+    klog_printf("kstuff-ng: diag: read_dispatch_window returned OK\n");
     blob = malloc(upload_size);
     if (!blob)
         goto out;
+    klog_printf("kstuff-ng: diag: upload blob allocated size=0x%x\n",
+                upload_size);
     const uint64_t nonce = sceKernelReadTsc() ^
         ((uint64_t)profile->firmware << 24) ^ profile->stub_pa;
     fpkg_bootstrap_stage_deci_plan(
@@ -197,6 +209,7 @@ static int msgbuf_install(void *context,
         const int sent = a53_transport_msgbuf_far_write(
             profile->firmware, worker_pa, blob, upload_size,
             upload_size);
+        klog_printf("kstuff-ng: diag: far_write cycle=%u rc=%d\n", cycle, sent);
         if (sent != 0) {
             if (sent == -2 && cycle == 1)
                 result = FPKG_PATCH_FAILURE;
@@ -215,11 +228,14 @@ static int msgbuf_install(void *context,
             klog_printf("kstuff-ng: fpkg: [!] GET_BACKTRACE table write failed; reboot before retry\n");
             goto out;
         }
+        klog_printf("kstuff-ng: diag: publish_data cycle=%u returned OK\n", cycle);
         struct fpkg_bootstrap_worker_result reply;
         enum a53_core_lane executed_lane = A53_CORE_LANE1;
         const int invoked = a53_transport_msgbuf_invoke_backtrace(
             profile->firmware, deci_payload, request_bytes, nonce, &reply,
             &executed_lane);
+        klog_printf("kstuff-ng: diag: invoke_backtrace cycle=%u rc=%d lane=%d\n",
+                    cycle, invoked, (int)executed_lane);
         if (invoked == 1) {
             if (cycle < max_cycles) {
                 klog_printf("kstuff-ng: fpkg: GET_BACKTRACE stock on both lanes; retrying worker and hook in 2 s (cycle %u/%u)\n",

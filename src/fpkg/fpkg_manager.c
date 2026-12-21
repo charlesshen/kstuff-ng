@@ -537,16 +537,22 @@ static int detect_console_target(enum fpkg_target_type *target)
     if(marker_present("/system/priv/lib/libSceDeci5Dtracep.sprx",
                       &devkit))
         return install_stage_failed("probe devkit marker", -1);
+    klog_printf("kstuff-ng: diag: devkit marker present=%d\n", devkit);
     /* Devkits may also expose the testkit marker. Match the core's priority. */
     if(devkit)
     {
         *target = FPKG_TARGET_DEVKIT;
+        klog_printf("kstuff-ng: diag: detected target=%s\n",
+                    fpkg_patch_target_name(*target));
         return 0;
     }
     if(marker_present("/system/priv/lib/libSceDeci5Ttyp.sprx",
                       &testkit))
         return install_stage_failed("probe testkit marker", -1);
+    klog_printf("kstuff-ng: diag: testkit marker present=%d\n", testkit);
     *target = testkit ? FPKG_TARGET_TESTKIT : FPKG_TARGET_RETAIL;
+    klog_printf("kstuff-ng: diag: detected target=%s\n",
+                fpkg_patch_target_name(*target));
     return 0;
 }
 

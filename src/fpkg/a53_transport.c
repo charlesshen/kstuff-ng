@@ -178,6 +178,14 @@ static int g_lane0_publication_uncertain;
 static int g_critical_notification_sent;
 static int direct_lane_layout_supported(void);
 
+static unsigned long long diag_mono_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (unsigned long long)ts.tv_sec * 1000ULL +
+           (unsigned long long)ts.tv_nsec / 1000000ULL;
+}
+
 void fpkg_critical_notifications_reset(void) {
     g_critical_notification_sent = 0;
 }
@@ -380,6 +388,8 @@ static int initialize_mailbox(void) {
     int started = 0;
     uint8_t mp4_snapshot[0x1000];
 
+    klog_printf("kstuff-ng: diag: initialize_mailbox begin t=%llu\n",
+                diag_mono_ms());
     if (revoke(path) < 0)
         klog_printf("kstuff-ng: fpkg: [!] revoke %s: %s (errno=%d)\n",
                path, strerror(errno), errno);
@@ -390,6 +400,8 @@ static int initialize_mailbox(void) {
                path, strerror(errno), errno);
         goto out;
     }
+    klog_printf("kstuff-ng: diag: opened %s fd=%d t=%llu\n", path, fd,
+                diag_mono_ms());
     kq = kqueue();
     if (kq < 0) {
         klog_perror("kstuff-ng: fpkg: [!] kqueue");
@@ -409,6 +421,7 @@ static int initialize_mailbox(void) {
         goto out;
     }
     started = 1;
+    klog_printf("kstuff-ng: diag: IOCTL_START ok t=%llu\n", diag_mono_ms());
 
     struct timespec timeout = {10, 0};
     int events = kevent_retry_eintr(kq, NULL, 0, &event, 1, &timeout);
@@ -422,6 +435,8 @@ static int initialize_mailbox(void) {
                    (long)event.data);
         goto out;
     }
+    klog_printf("kstuff-ng: diag: first read event=%d t=%llu\n", events,
+                diag_mono_ms());
     if (ioctl(fd, IOCTL_ALTER_STATE, context) < 0) {
         klog_perror("kstuff-ng: fpkg: [!] ioctl ALTER_STATE");
         goto out;
@@ -431,6 +446,8 @@ static int initialize_mailbox(void) {
     int reported_state_valid = reported_phases == 3U ||
                                reported_phases == 7U ||
                                reported_phases == 0xfU;
+    klog_printf("kstuff-ng: diag: ALTER_STATE ok state=0x%x phase_valid=%d t=%llu\n",
+                reported_state, reported_state_valid, diag_mono_ms());
 
     /* One coherent pre-FINISH snapshot replaces the overlapping scalar
      * kernel_copyout calls used to locate state/flags. */
@@ -476,11 +493,15 @@ static int initialize_mailbox(void) {
     }
 
     uint32_t finish[2] = {8, 0};
+    klog_printf("kstuff-ng: diag: before FINISH state_slot=%llx flags_slot=%llx t=%llu\n",
+                (unsigned long long)state_slot,
+                (unsigned long long)flags_slot, diag_mono_ms());
     if (ioctl(fd, IOCTL_FINISH, finish) < 0) {
         klog_perror("kstuff-ng: fpkg: [!] ioctl FINISH");
         goto out;
     }
     started = 0;
+    klog_printf("kstuff-ng: diag: FINISH ok t=%llu\n", diag_mono_ms());
 
     if (!state_slot || !flags_slot) {
         klog_printf("kstuff-ng: fpkg: [!] coredump mailbox state/flags were not found\n");
@@ -547,6 +568,12 @@ static int initialize_mailbox(void) {
     g_iommu_slot = buffer_slot - 8;
     g_size_slot = buffer_slot - 16;
     g_initialized = 1;
+    klog_printf("kstuff-ng: diag: mailbox initialized state=%llx flags=%llx size=%llx iommu=%llx buffer=%llx t=%llu\n",
+                (unsigned long long)state_slot,
+                (unsigned long long)flags_slot,
+                (unsigned long long)g_size_slot,
+                (unsigned long long)g_iommu_slot,
+                (unsigned long long)g_buffer_slot, diag_mono_ms());
     result = 0;
 
 out:
@@ -576,6 +603,8 @@ static int open_transport_pair(int *fd_out, int *kq_out) {
                path, strerror(errno), errno);
         return -1;
     }
+    klog_printf("kstuff-ng: diag: open_transport_pair opened fd=%d t=%llu\n",
+                fd, diag_mono_ms());
     int kq = kqueue();
     if (kq < 0) {
         klog_perror("kstuff-ng: fpkg: [!] kqueue");
@@ -593,6 +622,8 @@ static int open_transport_pair(int *fd_out, int *kq_out) {
     *fd_out = fd;
     *kq_out = kq;
     ++g_transport_opens;
+    klog_printf("kstuff-ng: diag: open_transport_pair ready fd=%d kq=%d t=%llu\n",
+                fd, kq, diag_mono_ms());
     return 0;
 }
 
@@ -736,7 +767,7 @@ static int send_packet(struct deci5s_hdr *packet, uint32_t packet_length,
         goto out;
     }
 
-    struct kevent event;
+    struct kevent event = {0};
     struct timespec timeout = {15, 0};
     failure_stage = "wait for response";
     int events = kevent_retry_eintr(kq, NULL, 0, &event, 1, &timeout);
@@ -1406,9 +1437,17 @@ int a53_transport_initialize(const struct a53_transport_options *options) {
     g_mixed_io = options->mixed_io;
     g_target = options->target;
     g_mp4sc = 0;
+    klog_printf("kstuff-ng: diag: transport initialize target=%s t=%llu\n",
+                fpkg_patch_target_name(options->target), diag_mono_ms());
     if (find_mp4_device() != 0)
         return -1;
-    return initialize_mailbox();
+    klog_printf("kstuff-ng: diag: mp4 device mp4sc=%llx bar2=%llx t=%llu\n",
+                (unsigned long long)g_mp4sc,
+                (unsigned long long)g_zcn_bar2, diag_mono_ms());
+    int result = initialize_mailbox();
+    klog_printf("kstuff-ng: diag: transport initialize rc=%d t=%llu\n",
+                result, diag_mono_ms());
+    return result;
 }
 
 int a53_transport_get_version(char *out, uint32_t out_size) {
@@ -1597,6 +1636,12 @@ static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
     uint32_t response_size = 0;
     if (buffer_out)
         *buffer_out = 0;
+    klog_printf("kstuff-ng: diag: SDBGP enter transaction=%llu request_size=0x%x "
+                "source_size=0x%x core1=%d far=%d writes=%u worker=%d "
+                "source_override=0x%x t=%llu\n",
+                (unsigned long long)transaction, request_size, source_size,
+                core1, far_write, write_count, worker_invoke,
+                source_offset_override, diag_mono_ms());
     if (!direct_lane_layout_supported() ||
         !request || request_size < sizeof(struct deci5s_cmd_hdr) +
                                     (core1 ? 0x40U : 0U) ||
@@ -1643,6 +1688,8 @@ static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
     failure_stage = "open transport";
     if (open_transport_pair(&fd, &kq) != 0)
         goto out;
+    klog_printf("kstuff-ng: diag: SDBGP opened fd=%d kq=%d t=%llu\n", fd, kq,
+                diag_mono_ms());
     failure_stage = "prepare and validate mailbox";
     if (kwrite32(g_state_addr, ~0x10U) != 0 ||
         kwrite32(g_flags_addr, 0x210U) != 0 ||
@@ -1735,10 +1782,15 @@ static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
         klog_printf("kstuff-ng: fpkg: [!] SDBGP mailbox trigger failed\n");
         goto out;
     }
-    struct kevent event;
+    klog_printf("kstuff-ng: diag: SDBGP kicked command=0x%x sequence=%u t=%llu\n",
+                command, sequence, diag_mono_ms());
+    struct kevent event = {0};
     struct timespec timeout = {15, 0};
     failure_stage = "wait for response";
     int events = kevent_retry_eintr(kq, NULL, 0, &event, 1, &timeout);
+    klog_printf("kstuff-ng: diag: SDBGP kevent returned events=%d flags=0x%x "
+                "data=0x%llx t=%llu\n", events, event.flags,
+                (unsigned long long)event.data, diag_mono_ms());
     if (events != 1 || (event.flags & EV_ERROR) != 0) {
         if (events == 0) {
             if (!allow_response_timeout)
@@ -1859,6 +1911,8 @@ out:
     g_elapsed_ticks += sceKernelReadTsc() - started;
     if (submitted && buffer_out)
         *buffer_out = buffer;
+    klog_printf("kstuff-ng: diag: SDBGP leave result=%d t=%llu\n", result,
+                diag_mono_ms());
     return result;
 }
 
@@ -1982,12 +2036,27 @@ int a53_transport_msgbuf_wait_quiet(void) {
         offset > 0x10000ULL || size == 0 || size > 0x1000000ULL ||
         last > size || count != 0)
         return -1;
+    uint32_t state = 0, flags = 0;
+    (void)kread32_checked(g_state_addr, &state);
+    (void)kread32_checked(g_flags_addr, &flags);
+    klog_printf("kstuff-ng: diag: MDSR initial ds=%llx offset=0x%llx size=0x%llx "
+                "last=0x%llx count=%llu state=0x%x flags=0x%x state_off=0x%llx "
+                "flags_off=0x%llx t=%llu\n",
+                (unsigned long long)ds, (unsigned long long)offset,
+                (unsigned long long)size, (unsigned long long)last,
+                (unsigned long long)count, state, flags,
+                (unsigned long long)(g_state_addr - g_mp4sc),
+                (unsigned long long)(g_flags_addr - g_mp4sc), diag_mono_ms());
 
     klog_printf("kstuff-ng: fpkg: Waiting for %u unchanged MDSR reads\n", QUIET_READS);
     unsigned quiet_reads = 0;
     /* The initial snapshot above is read 1 of MAX_READS. */
     for (unsigned read = 2; read <= MAX_READS; read++) {
+        klog_printf("kstuff-ng: diag: MDSR sleep %u start t=%llu\n", read,
+                    diag_mono_ms());
         usleep(QUIET_INTERVAL_US);
+        klog_printf("kstuff-ng: diag: MDSR sleep %u returned t=%llu\n", read,
+                    diag_mono_ms());
         uint64_t next_offset, next_size, next_last, next_count;
         if (msgbuf_read_mdsr_fields(fields, &next_offset, &next_size,
                                    &next_last, &next_count) != 0 ||
@@ -1995,9 +2064,23 @@ int a53_transport_msgbuf_wait_quiet(void) {
             next_size > 0x1000000ULL || next_last > next_size ||
             next_count != 0)
             return -1;
+        state = 0;
+        flags = 0;
+        (void)kread32_checked(g_state_addr, &state);
+        (void)kread32_checked(g_flags_addr, &flags);
+        klog_printf("kstuff-ng: diag: MDSR read %u offset=0x%llx size=0x%llx "
+                    "last=0x%llx count=%llu state=0x%x flags=0x%x quiet=%u t=%llu\n",
+                    read, (unsigned long long)next_offset,
+                    (unsigned long long)next_size,
+                    (unsigned long long)next_last,
+                    (unsigned long long)next_count, state, flags, quiet_reads,
+                    diag_mono_ms());
         if (next_offset == offset && next_size == size && next_last == last) {
-            if (++quiet_reads == QUIET_READS)
+            if (++quiet_reads == QUIET_READS) {
+                klog_printf("kstuff-ng: diag: MDSR quiet returned after read %u t=%llu\n",
+                            read, diag_mono_ms());
                 return 0;
+            }
         } else {
             quiet_reads = 0;
             klog_printf("kstuff-ng: fpkg: MDSR changed at read %u/%u: "
@@ -2595,4 +2678,3 @@ int a53_transport_write_worker_invoke(const void *plan,
         ((const struct fpkg_bootstrap_deci_plan *)plan)->nonce, out,
         executed_lane, 1);
 }
-
