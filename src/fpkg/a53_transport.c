@@ -2040,16 +2040,24 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         !msgbuf_firmware_supported(firmware) ||
         address > UINT64_MAX - size)
         return -1;
-    /* This reader serves only the dispatch snapshot; keep the DMA landing
-     * beyond its bounded response. */
+    /* This reader serves only the dispatch snapshot. The GET_MSGBUF handler
+     * writes its fixed-size log spill at the end of the requested range. Land
+     * that spill in the per-profile worker slot: the profile generator only
+     * places the worker in unused text-page tail, and the worker upload later
+     * overwrites the spill. A fixed +0x500 offset lands inside loader data on
+     * devkits and corrupts live A53 state. */
     if (address != table_publish_pa - MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX ||
         size != MSGBUF_NEW_TABLE_SNAPSHOT_SIZE) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read 0x%llx+0x%x has no safe landing\n",
                (unsigned long long)address, size);
         return -1;
     }
-    const uint64_t landing = data_va + MSGBUF_NEW_TABLE_READ_LANDING_OFF +
-                             0x87f00000ULL;
+    const uint64_t landing = profile->worker_va + 0x87f00000ULL;
+    if (landing < address + size) {
+        klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF worker-tail landing "
+                    "does not cover the dispatch snapshot\n");
+        return -1;
+    }
     const uint64_t wanted = landing - address;
     const int dma_read = kread64_checked(g_size_slot, &dma_size);
     if (wanted > 0x10000U || dma_read != 0 ||
@@ -2595,4 +2603,3 @@ int a53_transport_write_worker_invoke(const void *plan,
         ((const struct fpkg_bootstrap_deci_plan *)plan)->nonce, out,
         executed_lane, 1);
 }
-
