@@ -2212,7 +2212,11 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
                 diag_mono_ms());
     /* Keep logger writes inside a disposable DMA page while switching the
      * cursor. Only point it at EL3 memory once the safe landing is armed. */
-    if (kernel_copyin(&scratch_offset, fields, 8) != 0 ||
+    const int skip_arm = 1;
+    if (skip_arm) {
+        klog_printf("kstuff-ng: diag: read_window SKIP MDSR arming t=%llu\n",
+                    diag_mono_ms());
+    } else if (kernel_copyin(&scratch_offset, fields, 8) != 0 ||
         kernel_copyin(&ring_size, fields + 8, 8) != 0 ||
         kernel_copyin(&wanted, fields + 0x10, 8) != 0 ||
         kernel_copyin(&offset, fields, 8) != 0 ||
@@ -2222,9 +2226,10 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         observed_last != wanted) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read MDSR arm failed\n");
         goto restore;
+    } else {
+        klog_printf("kstuff-ng: diag: read_window MDSR armed t=%llu\n",
+                    diag_mono_ms());
     }
-    klog_printf("kstuff-ng: diag: read_window MDSR armed t=%llu\n",
-                diag_mono_ms());
     struct {
         struct deci5s_cmd_hdr header;
         struct sdbgp_read_command command;
