@@ -2133,17 +2133,21 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
                (unsigned long long)address, size);
         return -1;
     }
+    uint64_t read_address = address;
     uint64_t landing = profile->worker_va + 0x87f00000ULL;
-    if (g_target == FPKG_TARGET_DEVKIT && firmware == 0x13600000U)
-        landing = 0x880fff70ULL;
-    if (landing < address + size) {
+    if (g_target == FPKG_TARGET_DEVKIT && firmware == 0x13600000U) {
+        /* Baseline: the window a53dump verified on retail 13.60. */
+        read_address = 0x88100000ULL;
+        landing = 0x88271140ULL;
+    }
+    if (landing < read_address + size) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF landing "
                     "does not cover the dispatch snapshot\n");
         return -1;
     }
-    const uint64_t wanted = landing - address;
+    const uint64_t wanted = landing - read_address;
     const int dma_read = kread64_checked(g_size_slot, &dma_size);
-    if (wanted > 0x100000U || dma_read != 0 ||
+    if (wanted > 0x180000U || dma_read != 0 ||
         dma_size < PAYLOAD_OFF + wanted + 0x100U) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read bounds: wanted=0x%llx "
                "dma_rc=%d dma_size=0x%llx\n",
@@ -2152,9 +2156,10 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         return -1;
     }
     klog_printf("kstuff-ng: diag: read_window enter address=0x%llx size=0x%x "
-                "wanted=0x%llx dma_size=0x%llx data_va=0x%llx "
+                "read_address=0x%llx wanted=0x%llx dma_size=0x%llx data_va=0x%llx "
                 "worker_va=0x%llx landing=0x%llx t=%llu\n",
                 (unsigned long long)address, size,
+                (unsigned long long)read_address,
                 (unsigned long long)wanted, (unsigned long long)dma_size,
                 (unsigned long long)data_va,
                 (unsigned long long)profile->worker_va,
@@ -2213,7 +2218,7 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
     uint8_t *response = malloc(MSGBUF_DECI_PREFIX_SIZE + size);
     if (!response)
         return -1;
-    const uint64_t offset = address - ds_va;
+    const uint64_t offset = read_address - ds_va;
     const uint64_t scratch_offset =
         (uint64_t)(A53_DMA_BASE_PA + SCRATCH_OFF) - ds_va;
     const uint64_t ring_size = 0x10000000ULL;
@@ -2272,6 +2277,8 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         goto restore;
     }
     memcpy(&text_size, response + 0x60, sizeof(text_size));
+    klog_printf("kstuff-ng: diag: read_window response text_size=0x%x wanted=0x%llx t=%llu\n",
+                text_size, (unsigned long long)wanted, diag_mono_ms());
     if (text_size < wanted || text_size > wanted + 0x1000U) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF safe-window response body failed\n");
         goto restore;
