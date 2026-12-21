@@ -2143,6 +2143,11 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
                (unsigned long long)dma_size);
         return -1;
     }
+    klog_printf("kstuff-ng: diag: read_window enter address=0x%llx size=0x%x "
+                "wanted=0x%llx dma_size=0x%llx data_va=0x%llx t=%llu\n",
+                (unsigned long long)address, size,
+                (unsigned long long)wanted, (unsigned long long)dma_size,
+                (unsigned long long)data_va, diag_mono_ms());
 
     uint64_t oberon = 0, magic_600 = 0, magic_700 = 0, magic_780 = 0;
     if (!g_mp4sc || kread64_checked(g_mp4sc + 0x180, &oberon) != 0 ||
@@ -2176,6 +2181,14 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read MDSR fields are not safe to arm\n");
         return -1;
     }
+    klog_printf("kstuff-ng: diag: read_window saved fields ds=0x%llx "
+                "offset=0x%llx size=0x%llx last=0x%llx count=%llu "
+                "arm_offset=0x%llx t=%llu\n",
+                (unsigned long long)ds, (unsigned long long)saved_offset,
+                (unsigned long long)saved_size,
+                (unsigned long long)saved_last,
+                (unsigned long long)count,
+                (unsigned long long)(address - DS_VA), diag_mono_ms());
     if (dma_size < SCRATCH_OFF + 0x1000U ||
         saved_last > dma_size - SCRATCH_OFF - 0x1000U ||
         wanted > dma_size - SCRATCH_OFF - 0x1000U) {
@@ -2195,6 +2208,8 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
     const uint64_t ring_size = 0x10000000ULL;
     int restored_offset, restored_size, restored_last, restored_scratch;
     int result = -1;
+    klog_printf("kstuff-ng: diag: read_window arming MDSR t=%llu\n",
+                diag_mono_ms());
     /* Keep logger writes inside a disposable DMA page while switching the
      * cursor. Only point it at EL3 memory once the safe landing is armed. */
     if (kernel_copyin(&scratch_offset, fields, 8) != 0 ||
@@ -2208,6 +2223,8 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read MDSR arm failed\n");
         goto restore;
     }
+    klog_printf("kstuff-ng: diag: read_window MDSR armed t=%llu\n",
+                diag_mono_ms());
     struct {
         struct deci5s_cmd_hdr header;
         struct sdbgp_read_command command;
@@ -2221,12 +2238,16 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
     packet.command.common.total_size = sizeof(packet.command);
     packet.command.common.type = SDBGP_GET_MSGBUF;
     uint64_t buffer = 0;
+    klog_printf("kstuff-ng: diag: read_window sending GET_MSGBUF t=%llu\n",
+                diag_mono_ms());
     if (send_sdbgp_packet(&packet, sizeof(packet),
                             NULL, 0, 0, 0,
                             &buffer, NULL, 0, 0) != 0 || !buffer) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF safe-window read command failed\n");
         goto restore;
     }
+    klog_printf("kstuff-ng: diag: read_window GET_MSGBUF returned buffer=0x%llx t=%llu\n",
+                (unsigned long long)buffer, diag_mono_ms());
     struct deci5s_cmd_hdr response_header;
     uint32_t text_size;
     if (kernel_copyout(buffer + PACKET_SIZE, response,
@@ -2264,6 +2285,8 @@ restore:
         result = -1;
     }
     free(response);
+    klog_printf("kstuff-ng: diag: read_window leaving result=%d t=%llu\n",
+                result, diag_mono_ms());
     return result;
 }
 
@@ -2399,15 +2422,27 @@ int a53_transport_msgbuf_far_write(uint32_t firmware, uint64_t target,
         .fields = ds + 0x208,
         .ds_va = DS_VA,
     };
+    klog_printf("kstuff-ng: diag: far_write enter fw=0x%08x target=0x%llx "
+                "source_size=0x%x ds=0x%llx dma_size=0x%llx t=%llu\n",
+                firmware, (unsigned long long)target, source_size,
+                (unsigned long long)ds, (unsigned long long)dma_size,
+                diag_mono_ms());
     if (msgbuf_mdsr_snapshot(&mdsr, dma_size) != 0) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF MDSR fields are not safe to arm\n");
         return -2;
     }
+    klog_printf("kstuff-ng: diag: far_write snapshot offset=0x%llx "
+                "size=0x%llx last=0x%llx t=%llu\n",
+                (unsigned long long)mdsr.saved_offset,
+                (unsigned long long)mdsr.saved_size,
+                (unsigned long long)mdsr.saved_last, diag_mono_ms());
     int result = -1;
     if (msgbuf_mdsr_arm(&mdsr, MSGBUF_DMA_SOURCE_PA, read_size) != 0) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF MDSR arm failed\n");
         goto restore;
     }
+    klog_printf("kstuff-ng: diag: far_write MDSR armed, sending t=%llu\n",
+                diag_mono_ms());
     memset(&packet, 0, sizeof(packet));
     initialize_outer(&packet.header, sizeof(packet), 1);
     packet.command.common.self_size = sizeof(packet.command);
@@ -2417,6 +2452,8 @@ int a53_transport_msgbuf_far_write(uint32_t firmware, uint64_t target,
     packet.header.header.packet_size = (uint32_t)(target - payload_offset);
     result = send_sdbgp_packet(&packet, sizeof(packet), source, source_size,
                                  0, 1, NULL, NULL, 0, 0);
+    klog_printf("kstuff-ng: diag: far_write send returned rc=%d t=%llu\n",
+                result, diag_mono_ms());
 restore:
     if (msgbuf_mdsr_restore(&mdsr) != 0) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF MDSR restoration failed\n");
@@ -2424,6 +2461,8 @@ restore:
                             "upload left MDSR state uncertain");
         result = -1;
     }
+    klog_printf("kstuff-ng: diag: far_write leaving rc=%d t=%llu\n",
+                result, diag_mono_ms());
     return result;
 }
 
@@ -2474,15 +2513,27 @@ static int msgbuf_publish_data_on_lane(uint32_t firmware, uint64_t data_pa,
         .fields = ds + (lane1 ? 0x80000U : 0U) + 0x208,
         .ds_va = lane1 ? 0x88780000ULL : 0x88700000ULL,
     };
+    klog_printf("kstuff-ng: diag: publish_data enter data_pa=0x%llx size=0x%x "
+                "ds=0x%llx dma_size=0x%llx t=%llu\n",
+                (unsigned long long)data_pa, size,
+                (unsigned long long)ds, (unsigned long long)dma_size,
+                diag_mono_ms());
     if (msgbuf_mdsr_snapshot(&mdsr, dma_size) != 0) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF lane%d MDSR fields are not safe to arm\n", lane1);
         return -2;
     }
+    klog_printf("kstuff-ng: diag: publish_data snapshot offset=0x%llx "
+                "size=0x%llx last=0x%llx t=%llu\n",
+                (unsigned long long)mdsr.saved_offset,
+                (unsigned long long)mdsr.saved_size,
+                (unsigned long long)mdsr.saved_last, diag_mono_ms());
     int result = -2;
     if (msgbuf_mdsr_arm(&mdsr, source_pa, size) != 0) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF lane%d publication MDSR arm failed\n", lane1);
         goto restore;
     }
+    klog_printf("kstuff-ng: diag: publish_data MDSR armed, sending t=%llu\n",
+                diag_mono_ms());
     struct {
         uint32_t outer[WRAPPER_SIZE / 4U];
         struct deci5s_cmd_hdr header;
@@ -2511,12 +2562,16 @@ static int msgbuf_publish_data_on_lane(uint32_t firmware, uint64_t data_pa,
                                         (lane1 ? 0U : WRAPPER_SIZE),
                                     source, size, lane1, 1, NULL, NULL, 0, 0,
                                     0x10000U, 0, 0);
+    klog_printf("kstuff-ng: diag: publish_data send returned rc=%d t=%llu\n",
+                result, diag_mono_ms());
 restore:
     if (msgbuf_mdsr_restore(&mdsr) != 0) {
         fpkg_notify_critical("[!] CRITICAL FPKG install error: GET_MSGBUF data "
                             "publication left MDSR state uncertain");
         result = -1;
     }
+    klog_printf("kstuff-ng: diag: publish_data leaving rc=%d t=%llu\n",
+                result, diag_mono_ms());
     return result;
 }
 
@@ -2624,11 +2679,18 @@ static int invoke_backtrace_on_core(
     const uint32_t request_size = sizeof(*packet) + plan_size -
                                   (core1 ? 0U : 0x40U);
     uint64_t buffer = 0;
+    klog_printf("kstuff-ng: diag: invoke_backtrace_on_core enter core1=%d "
+                "plan_size=0x%x request_size=0x%x nonce=0x%llx t=%llu\n",
+                core1, plan_size, request_size, (unsigned long long)nonce,
+                diag_mono_ms());
     const int sent = send_sdbgp_packet_ex(
         request, request_size, NULL, 0, core1, 0, &buffer,
         NULL, 0, write_backend && core1, 0, !write_backend, !core1);
     const int decoded = sent == 0 ?
         read_worker_deci_result(buffer, request_size, nonce, out) : -1;
+    klog_printf("kstuff-ng: diag: invoke_backtrace_on_core leaving "
+                "core1=%d sent=%d decoded=%d t=%llu\n",
+                core1, sent, decoded, diag_mono_ms());
     free(packet);
     if (sent == 0 && decoded == 0)
         return 0;
