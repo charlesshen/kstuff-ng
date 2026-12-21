@@ -2124,18 +2124,20 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         address > UINT64_MAX - size)
         return -1;
     /* This reader serves only the dispatch snapshot. The handler's fixed-size
-     * log spill lands at the end of the requested range. Use the per-profile
-     * worker slot, which is a verified free text-page tail, instead of a fixed
-     * offset into the loader data. The worker upload later overwrites it. */
+     * log spill lands at the end of the requested range. Keep the read inside
+     * the dispatch table's loader_el3_data segment and place the spill in the
+     * following gap; longer reads across multiple devkit segments time out. */
     if (address != table_publish_pa - MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX ||
         size != MSGBUF_NEW_TABLE_SNAPSHOT_SIZE) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read 0x%llx+0x%x has no safe landing\n",
                (unsigned long long)address, size);
         return -1;
     }
-    const uint64_t landing = profile->worker_va + 0x87f00000ULL;
+    uint64_t landing = profile->worker_va + 0x87f00000ULL;
+    if (g_target == FPKG_TARGET_DEVKIT && firmware == 0x13600000U)
+        landing = data_va + 0x2220U + 0x87f00000ULL;
     if (landing < address + size) {
-        klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF worker-tail landing "
+        klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF landing "
                     "does not cover the dispatch snapshot\n");
         return -1;
     }
