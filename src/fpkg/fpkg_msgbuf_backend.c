@@ -25,12 +25,7 @@ _Static_assert(MSGBUF_NEW_TABLE_PUBLISH_SIZE == 0x18U &&
                MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX >=
                    MSGBUF_DECI_PREFIX_SIZE + 0x20U &&
                MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX + 0x18U + 0x117U <
-                   MSGBUF_NEW_TABLE_SNAPSHOT_SIZE &&
-               MSGBUF_NEW_TABLE_PUBLISH_OFF_1200 -
-                   MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX +
-                   MSGBUF_NEW_TABLE_SNAPSHOT_SIZE <=
-                   MSGBUF_NEW_TABLE_READ_LANDING_OFF &&
-               MSGBUF_NEW_TABLE_READ_LANDING_OFF < 0x2000U,
+                   MSGBUF_NEW_TABLE_SNAPSHOT_SIZE,
                "11.60+ table publication suffix bounds");
 _Static_assert(MSGBUF_NEW_WORKER_VA_1160 + MSGBUF_NEW_MAX_LANDING_SPAN <=
                    0x123000U &&

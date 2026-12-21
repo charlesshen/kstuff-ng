@@ -2123,16 +2123,22 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         !msgbuf_firmware_supported(firmware) ||
         address > UINT64_MAX - size)
         return -1;
-    /* This reader serves only the dispatch snapshot; keep the DMA landing
-     * beyond its bounded response. */
+    /* This reader serves only the dispatch snapshot. The handler's fixed-size
+     * log spill lands at the end of the requested range. Use the per-profile
+     * worker slot, which is a verified free text-page tail, instead of a fixed
+     * offset into the loader data. The worker upload later overwrites it. */
     if (address != table_publish_pa - MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX ||
         size != MSGBUF_NEW_TABLE_SNAPSHOT_SIZE) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read 0x%llx+0x%x has no safe landing\n",
                (unsigned long long)address, size);
         return -1;
     }
-    const uint64_t landing = data_va + MSGBUF_NEW_TABLE_READ_LANDING_OFF +
-                             0x87f00000ULL;
+    const uint64_t landing = profile->worker_va + 0x87f00000ULL;
+    if (landing < address + size) {
+        klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF worker-tail landing "
+                    "does not cover the dispatch snapshot\n");
+        return -1;
+    }
     const uint64_t wanted = landing - address;
     const int dma_read = kread64_checked(g_size_slot, &dma_size);
     if (wanted > 0x10000U || dma_read != 0 ||
@@ -2144,10 +2150,13 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         return -1;
     }
     klog_printf("kstuff-ng: diag: read_window enter address=0x%llx size=0x%x "
-                "wanted=0x%llx dma_size=0x%llx data_va=0x%llx t=%llu\n",
+                "wanted=0x%llx dma_size=0x%llx data_va=0x%llx "
+                "worker_va=0x%llx landing=0x%llx t=%llu\n",
                 (unsigned long long)address, size,
                 (unsigned long long)wanted, (unsigned long long)dma_size,
-                (unsigned long long)data_va, diag_mono_ms());
+                (unsigned long long)data_va,
+                (unsigned long long)profile->worker_va,
+                (unsigned long long)landing, diag_mono_ms());
 
     uint64_t oberon = 0, magic_600 = 0, magic_700 = 0, magic_780 = 0;
     if (!g_mp4sc || kread64_checked(g_mp4sc + 0x180, &oberon) != 0 ||
