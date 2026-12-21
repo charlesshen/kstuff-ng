@@ -225,6 +225,21 @@ static int kwrite32(uint64_t address, uint32_t value) {
     return kernel_copyin(&value, address, sizeof(value));
 }
 
+static void diag_settle(const char *stage) {
+    for (unsigned i = 1; i <= 3; i++) {
+        uint32_t state = 0, flags = 0, sequence = 0;
+        (void)kread32_checked(g_state_addr, &state);
+        (void)kread32_checked(g_flags_addr, &flags);
+        (void)kread32_checked(g_mp4sc + 0x160, &sequence);
+        klog_printf("kstuff-ng: diag: settle %s %u/3 state=0x%x "
+                    "flags=0x%x sequence=%u t=%llu\n",
+                    stage, i, state, flags, sequence, diag_mono_ms());
+        usleep(1000000);
+    }
+    klog_printf("kstuff-ng: diag: settle %s done t=%llu\n",
+                stage, diag_mono_ms());
+}
+
 static void report_transport_failure(const char *transport,
                                      uint64_t transaction,
                                      const char *stage, int result,
@@ -1690,6 +1705,8 @@ static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
         goto out;
     klog_printf("kstuff-ng: diag: SDBGP opened fd=%d kq=%d t=%llu\n", fd, kq,
                 diag_mono_ms());
+    if (transaction == 1)
+        diag_settle("after-open");
     failure_stage = "prepare and validate mailbox";
     if (kwrite32(g_state_addr, ~0x10U) != 0 ||
         kwrite32(g_flags_addr, 0x210U) != 0 ||
@@ -1777,6 +1794,8 @@ static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
         goto out;
     }
     failure_stage = "trigger request";
+    if (transaction == 1)
+        diag_settle("pre-kick");
     submitted = 1;
     if (kwrite32(g_zcn_bar2 + kick, command) != 0) {
         klog_printf("kstuff-ng: fpkg: [!] SDBGP mailbox trigger failed\n");
