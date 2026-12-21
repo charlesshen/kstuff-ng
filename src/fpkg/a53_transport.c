@@ -2266,6 +2266,43 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         goto restore;
     }
     memcpy(&text_size, response + 0x60, sizeof(text_size));
+    klog_printf("kstuff-ng: diag: read_window response text_size=0x%x "
+                "wanted=0x%llx t=%llu\n",
+                text_size, (unsigned long long)wanted, diag_mono_ms());
+    if (skip_arm) {
+        enum { DUMP_MAX_SIZE = 0x40000U, DUMP_LINE_BYTES = 64U };
+        if (text_size > 0 && text_size <= DUMP_MAX_SIZE &&
+            (uint64_t)text_size <=
+                dma_size - PACKET_SIZE - MSGBUF_DECI_PREFIX_SIZE) {
+            uint8_t *dump = malloc(text_size);
+            if (dump &&
+                kernel_copyout(buffer + PACKET_SIZE + MSGBUF_DECI_PREFIX_SIZE,
+                               dump, text_size) == 0) {
+                static const char digits[] = "0123456789abcdef";
+                char line[DUMP_LINE_BYTES * 2U + 1U];
+                klog_printf("kstuff-ng: diagdump begin size=0x%x\n", text_size);
+                for (uint32_t pos = 0; pos < text_size;
+                     pos += DUMP_LINE_BYTES) {
+                    unsigned int n = 0;
+                    for (unsigned int j = 0;
+                         j < DUMP_LINE_BYTES && pos + j < text_size; j++) {
+                        uint8_t value = dump[pos + j];
+                        line[n++] = digits[value >> 4];
+                        line[n++] = digits[value & 0x0fU];
+                    }
+                    line[n] = '\0';
+                    klog_printf("kstuff-ng: diagdump: %04x:%s\n", pos, line);
+                }
+                klog_printf("kstuff-ng: diagdump end\n");
+            } else {
+                klog_printf("kstuff-ng: diagdump copy failed\n");
+            }
+            free(dump);
+        } else {
+            klog_printf("kstuff-ng: diagdump skipped: unsafe text_size\n");
+        }
+        goto restore;
+    }
     if (text_size < wanted || text_size > wanted + 0x1000U) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF safe-window response body failed\n");
         goto restore;
