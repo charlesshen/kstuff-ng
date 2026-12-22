@@ -43,7 +43,7 @@
 #define SDBGP_BATCH_SCAN_CAP    0x4000U
 
 #define SYSCORE_AUTH_ID      0x4800000000000007ULL
-#define MEM_TYPE_PA_TO_EL3   0x020000U
+#define MEM_TYPE_PA_TO_EL3   0x020100U
 #define MP4_COREDUMP_CMD     0x20303000U
 _Static_assert((MP4_COREDUMP_CMD & 0xfffU) == 0,
                "C2P command type must leave generation bits clear");
