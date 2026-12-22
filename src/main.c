@@ -7,6 +7,7 @@
 
 #include "../include/r0gdb-bootstrap.h"
 #include "fpkg/fpkg_manager.h"
+#include "fpkg/a53_transport.h"
 #include "shellui_patch.h"
 
 int core_main(void* ds, int a, int b, uintptr_t c, uintptr_t d);
@@ -25,70 +26,29 @@ int main(void)
         klog_printf("kstuff-ng: no payload args\n");
         return 1;
     }
-    klog_printf("kstuff-ng: args ok rwpair=%d/%d kpipe=%p\n",
+    klog_printf("kstuff-ng: reentry args ok rwpair=%d/%d kpipe=%p\n",
                 args->rwpair[0], args->rwpair[1], (void*)args->kpipe_addr);
-
-    struct r0gdb_bootstrap bootstrap;
-    bootstrap.magic = R0GDB_BOOTSTRAP_MAGIC;
-    bootstrap.rwpipe[0] = args->rwpipe[0];
-    bootstrap.rwpipe[1] = args->rwpipe[1];
-    bootstrap.kpipe_addr = args->kpipe_addr;
-	
-	int fpkg_supported = fpkg_manager_firmware_supported();
-    if(fpkg_supported)
+    const struct a53_transport_options options = {
+        .persistent = 1,
+        .batch = 1,
+        .mixed_io = 0,
+        .target = FPKG_TARGET_DEVKIT,
+    };
+    int trc = a53_transport_initialize(&options);
+    klog_printf("kstuff-ng: reentry transport init rc=%d\n", trc);
+    if(trc == 0)
     {
-        klog_printf("kstuff-ng: preparing FPKG resume gate\n");
-        int fpkg_resume_gate_rv = fpkg_manager_prepare_resume_gate();
-        klog_printf("kstuff-ng: fpkg_manager_prepare_resume_gate -> %d\n", fpkg_resume_gate_rv);
-        if(fpkg_resume_gate_rv)
-            return 1;
+        int q = a53_transport_msgbuf_wait_quiet();
+        klog_printf("kstuff-ng: reentry wait_quiet rc=%d\n", q);
+        if(q == 0)
+        {
+            uint8_t window[0x290];
+            int wrc = a53_transport_msgbuf_read_window(0x13600000U,
+                                                      0x880201d0ULL,
+                                                      window, sizeof(window));
+            klog_printf("kstuff-ng: reentry read_window rc=%d\n", wrc);
+        }
+        a53_transport_shutdown();
     }
-    else
-        klog_printf("kstuff-ng: FPKG/resume disabled for this firmware/build\n");
-
-    klog_printf("kstuff-ng: entering core_main\n");
-    int rv = core_main(args->sys_dynlib_dlsym,
-                       args->rwpair[0], args->rwpair[1],
-                       (uintptr_t)&bootstrap,
-                       args->kdata_base_addr);
-    klog_printf("kstuff-ng: core_main returned %d\n", rv);
-    if(rv != 0)
-        return rv;
-
-    if(args->payloadout && *args->payloadout != 0)
-    {
-        klog_printf("kstuff-ng: core/hook initialization failed; power monitor not started\n");
-        return 1;
-    }
-
-    if(args->payloadout && *args->payloadout == 0)
-    {
-        klog_printf("kstuff-ng: patching app db\n");
-        int db_rv = patch_app_db();
-        *args->payloadout = db_rv;
-        klog_printf("kstuff-ng: patch_app_db -> %d\n", db_rv);
-    }
-
-    klog_printf("kstuff-ng: main tid=%lu\n", (unsigned long)pthread_self());
-    klog_printf("kstuff-ng: starting shellui patch watcher\n");
-    int shellui_rv = start_shellui_patch_thread(fpkg_supported);
-    klog_printf("kstuff-ng: start_shellui_patch_thread -> %d\n", shellui_rv);
-
-    int fpkg_monitor_rv = 0;
-    if(fpkg_supported)
-    {
-        klog_printf("kstuff-ng: starting FPKG power monitor (async initial install)\n");
-        fpkg_monitor_rv = fpkg_manager_start_power_monitor();
-        klog_printf("kstuff-ng: fpkg_manager_start_power_monitor -> %d\n", fpkg_monitor_rv);
-    }
-
-    if(fpkg_monitor_rv)
-    {
-        klog_printf("kstuff-ng: running FPKG power monitor on main thread\n");
-        fpkg_manager_run_power_monitor();
-    }
-
-    /* The SDK unloads payload code when main returns. Both workers live here. */
-    for(;;)
-        sleep(1);
+    return 0;
 }
