@@ -2131,6 +2131,28 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
                (unsigned long long)address, size);
         return -1;
     }
+    if (g_target == FPKG_TARGET_DEVKIT && firmware == 0x13600000U) {
+        uint8_t *probe = malloc(size);
+        if (!probe)
+            return -1;
+        const int read_rc = read_memory(address, probe, size);
+        uint64_t first = 0, second = 0;
+        if (read_rc == (int)size) {
+            memcpy(&first, probe, 8);
+            memcpy(&second, probe + 8, 8);
+            klog_printf("kstuff-ng: diag: read_window stock READ_MEMORY probe "
+                        "rc=%d first=0x%llx second=0x%llx t=%llu\n",
+                        read_rc, (unsigned long long)first,
+                        (unsigned long long)second, diag_mono_ms());
+            memcpy(out, probe, size);
+            free(probe);
+            return 0;
+        }
+        klog_printf("kstuff-ng: diag: read_window stock READ_MEMORY probe rc=%d; "
+                    "skipping MDSR arm t=%llu\n", read_rc, diag_mono_ms());
+        free(probe);
+        return -1;
+    }
     const uint64_t landing = data_va + MSGBUF_NEW_TABLE_READ_LANDING_OFF +
                              0x87f00000ULL;
     const uint64_t wanted = landing - address;
