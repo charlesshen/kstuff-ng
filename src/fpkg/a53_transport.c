@@ -2257,7 +2257,6 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
                    "GET_MSGBUF lane0 read request ABI");
     memset(&packet, 0, sizeof(packet));
     initialize_outer(&packet.header, sizeof(packet), 1);
-    packet.header.header.packet_size = PACKET_SIZE;
     packet.command.common.self_size = sizeof(packet.command);
     packet.command.common.total_size = sizeof(packet.command);
     packet.command.common.type = SDBGP_GET_MSGBUF;
@@ -2274,7 +2273,7 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
                 (unsigned long long)buffer, diag_mono_ms());
     struct deci5s_cmd_hdr response_header;
     uint32_t text_size;
-    if (kernel_copyout(buffer + PACKET_SIZE, response,
+    if (kernel_copyout(buffer + sizeof(packet), response,
                        MSGBUF_DECI_PREFIX_SIZE + size) != 0) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF safe-window response copy failed\n");
         goto restore;
