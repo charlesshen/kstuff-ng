@@ -2136,9 +2136,8 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
     uint64_t read_address = address;
     uint64_t landing = profile->worker_va + 0x87f00000ULL;
     if (g_target == FPKG_TARGET_DEVKIT && firmware == 0x13600000U) {
-        /* Baseline: the window a53dump verified on retail 13.60. */
-        read_address = 0x88100000ULL;
-        landing = 0x88271140ULL;
+        /* Small snapshot-only read ending at the loader_el3_data gap. */
+        landing = data_va + 0x2220U + 0x87f00000ULL;
     }
     if (landing < read_address + size) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF landing "
