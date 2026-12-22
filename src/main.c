@@ -8,6 +8,7 @@
 #include "../include/r0gdb-bootstrap.h"
 #include "fpkg/fpkg_manager.h"
 #include "fpkg/a53_transport.h"
+#include "fpkg/fpkg_msgbuf_layout.h"
 #include "shellui_patch.h"
 
 int core_main(void* ds, int a, int b, uintptr_t c, uintptr_t d);
@@ -42,11 +43,14 @@ int main(void)
         klog_printf("kstuff-ng: reentry wait_quiet rc=%d\n", q);
         if(q == 0)
         {
-            uint8_t window[0x290];
-            int wrc = a53_transport_msgbuf_read_window(0x13600000U,
-                                                      0x880201d0ULL,
-                                                      window, sizeof(window));
-            klog_printf("kstuff-ng: reentry read_window rc=%d\n", wrc);
+            uint8_t blob[MSGBUF_WORKER_UPLOAD_SIZE] = {0};
+            klog_printf("kstuff-ng: reentry far_write test begin size=0x%x\n",
+                        (unsigned)sizeof(blob));
+            int frc = a53_transport_msgbuf_far_write(0x13600000U,
+                                                      0x88024688ULL,
+                                                      blob, sizeof(blob),
+                                                      sizeof(blob));
+            klog_printf("kstuff-ng: reentry far_write rc=%d\n", frc);
         }
         a53_transport_shutdown();
     }
