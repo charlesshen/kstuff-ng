@@ -8,7 +8,7 @@
 #include "../include/r0gdb-bootstrap.h"
 #include "fpkg/fpkg_manager.h"
 #include "fpkg/a53_transport.h"
-#include "fpkg/fpkg_msgbuf_layout.h"
+#include "fpkg/fpkg_msgbuf_backend.h"
 #include "shellui_patch.h"
 
 int core_main(void* ds, int a, int b, uintptr_t c, uintptr_t d);
@@ -39,18 +39,20 @@ int main(void)
     klog_printf("kstuff-ng: reentry transport init rc=%d\n", trc);
     if(trc == 0)
     {
-        int q = a53_transport_msgbuf_wait_quiet();
-        klog_printf("kstuff-ng: reentry wait_quiet rc=%d\n", q);
-        if(q == 0)
+        struct fpkg_patch_transport transport;
+        a53_transport_make_fpkg(&transport, 1, 0x13600000U);
+        transport.quiet_mode = 1;
+        if(fpkg_msgbuf_enable(&transport, 0x13600000U,
+                              FPKG_TARGET_DEVKIT) != 0)
         {
-            uint8_t blob[MSGBUF_WORKER_UPLOAD_SIZE] = {0};
-            klog_printf("kstuff-ng: reentry far_write test begin size=0x%x\n",
-                        (unsigned)sizeof(blob));
-            int frc = a53_transport_msgbuf_far_write(0x13600000U,
-                                                      0x88024688ULL,
-                                                      blob, sizeof(blob),
-                                                      sizeof(blob));
-            klog_printf("kstuff-ng: reentry far_write rc=%d\n", frc);
+            klog_printf("kstuff-ng: reentry msgbuf_enable failed\n");
+        }
+        else
+        {
+            int rc = fpkg_patch_run_target(&transport, 0x13600000U,
+                                            FPKG_TARGET_DEVKIT,
+                                            FPKG_PATCH_INSTALL, 1);
+            klog_printf("kstuff-ng: reentry patch_run_target rc=%d\n", rc);
         }
         a53_transport_shutdown();
     }

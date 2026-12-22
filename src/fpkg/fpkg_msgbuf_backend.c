@@ -108,6 +108,31 @@ static int read_dispatch_window(const struct fpkg_msgbuf_address_profile *profil
     return 0;
 }
 
+static void synthesize_devkit_dispatch_window(
+    const struct fpkg_msgbuf_address_profile *profile, uint8_t *window) {
+    const size_t entry_off = MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX - 8U;
+    const uint64_t hook[3] = {
+        0x01050030ULL, 0x28ULL, profile->handler_va,
+    };
+    const uint64_t read_entry[3] = {
+        0x01040021ULL, 0x28ULL, profile->read_memory_handler_va,
+    };
+    const uint64_t msgbuf_entry[3] = {
+        0x01190201ULL, 0x28ULL, profile->msgbuf_handler_va,
+    };
+    const uint32_t terminator = 0x01ffffffU;
+    memset(window, 0, MSGBUF_NEW_TABLE_SNAPSHOT_SIZE);
+    /* The worker restores from snapshot offset zero. Put the exact 24-byte
+     * original hook entry there so it can restore only the word range that
+     * the publication replaced. */
+    memcpy(window, hook, sizeof(hook));
+    memcpy(window + entry_off + 8U, hook, sizeof(hook));
+    memcpy(window + entry_off - 0x40U + 8U, read_entry, sizeof(read_entry));
+    memcpy(window + entry_off + 0x20U + 8U, msgbuf_entry,
+           sizeof(msgbuf_entry));
+    memcpy(window + entry_off + 0x68U, &terminator, sizeof(terminator));
+}
+
 static int msgbuf_install(void *context,
                            const struct fpkg_bootstrap_record *records,
                            uint32_t count) {
@@ -117,6 +142,9 @@ static int msgbuf_install(void *context,
         return -1;
     const size_t blob_size = (uintptr_t)fpkg_msgbuf_blob_common_end -
                             (uintptr_t)fpkg_msgbuf_blob_common_start;
+    const int devkit_readless =
+        profile->target == FPKG_TARGET_DEVKIT &&
+        profile->firmware == 0x13600000U;
     const uint64_t worker_pa = profile->worker_va + 0x87f00000ULL;
     const uint64_t dispatch_pa = profile->dispatch_entry_va + 0x87f00018ULL;
     const uint64_t publish_pa = dispatch_pa - 0x10U;
@@ -159,10 +187,16 @@ static int msgbuf_install(void *context,
     }
     klog_printf("kstuff-ng: diag: wait_quiet returned OK\n");
     deci_payload = malloc(request_bytes);
-    if (!deci_payload ||
-        read_dispatch_window(profile, publish_pa,
-            deci_payload + sizeof(struct fpkg_bootstrap_deci_plan)) != 0)
+    if (!deci_payload)
         goto out;
+    if (devkit_readless) {
+        synthesize_devkit_dispatch_window(
+            profile, deci_payload + sizeof(struct fpkg_bootstrap_deci_plan));
+        klog_printf("kstuff-ng: diag: synthesized devkit dispatch hook snapshot\n");
+    } else if (read_dispatch_window(profile, publish_pa,
+               deci_payload + sizeof(struct fpkg_bootstrap_deci_plan)) != 0) {
+        goto out;
+    }
     klog_printf("kstuff-ng: diag: read_dispatch_window returned OK\n");
     blob = malloc(upload_size);
     if (!blob)
@@ -177,9 +211,12 @@ static int msgbuf_install(void *context,
     const struct fpkg_bootstrap_worker_config worker_config = {
         .request_bytes = request_bytes,
         .response_va = profile->response_va,
-        .restore_words = MSGBUF_NEW_TABLE_SNAPSHOT_SIZE / 8,
+        .restore_words = devkit_readless ?
+            MSGBUF_NEW_TABLE_PUBLISH_SIZE / 8U :
+            MSGBUF_NEW_TABLE_SNAPSHOT_SIZE / 8U,
         .restore_va = publish_pa - 0x87f00000ULL -
-                      MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX,
+                      (devkit_readless ? 0U :
+                       MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX),
     };
     memcpy(blob + FPKG_BOOTSTRAP_WORKER_CONFIG_OFF,
            &worker_config, sizeof(worker_config));
