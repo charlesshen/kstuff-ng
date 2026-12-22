@@ -2170,6 +2170,34 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF read MDSR layout mismatch\n");
         return -1;
     }
+    if (g_target == FPKG_TARGET_DEVKIT && firmware == 0x13600000U) {
+        /* Try the host direct-map translation of the same A53 VA before any
+         * MDSR write. ds is dmap + 0x60700000; a53dump uses the same linear
+         * relation for its paddr probe. */
+        const uint64_t direct_host = ds + (address - DS_VA);
+        uint8_t *direct = malloc(size);
+        if (!direct)
+            return -1;
+        const int direct_rc = kernel_copyout((intptr_t)direct_host, direct, size);
+        uint64_t first = 0, second = 0;
+        if (direct_rc == 0) {
+            memcpy(&first, direct, 8);
+            memcpy(&second, direct + 8, 8);
+            klog_printf("kstuff-ng: diag: read_window direct-map probe host=0x%llx "
+                        "rc=0 first=0x%llx second=0x%llx t=%llu\n",
+                        (unsigned long long)direct_host,
+                        (unsigned long long)first,
+                        (unsigned long long)second, diag_mono_ms());
+            memcpy(out, direct, size);
+            free(direct);
+            return 0;
+        }
+        klog_printf("kstuff-ng: diag: read_window direct-map probe host=0x%llx "
+                    "rc=%d; skipping MDSR arm t=%llu\n",
+                    (unsigned long long)direct_host, direct_rc, diag_mono_ms());
+        free(direct);
+        return -1;
+    }
     const uint64_t fields = ds + 0x208U;
     const uint64_t ds_va = DS_VA;
     uint64_t saved_offset, saved_size, saved_last, count;
