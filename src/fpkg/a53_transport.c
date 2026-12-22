@@ -2226,12 +2226,20 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
     int result = -1;
     klog_printf("kstuff-ng: diag: read_window arming MDSR t=%llu\n",
                 diag_mono_ms());
-    /* Keep logger writes inside a disposable DMA page while switching the
-     * cursor. Only point it at EL3 memory once the safe landing is armed. */
-    if (kernel_copyin(&scratch_offset, fields, 8) != 0 ||
-        kernel_copyin(&ring_size, fields + 8, 8) != 0 ||
-        kernel_copyin(&wanted, fields + 0x10, 8) != 0 ||
-        kernel_copyin(&offset, fields, 8) != 0 ||
+    /* devkit test: a53dump arms directly (offset, ring size, length) rather
+     * than first parking the cursor in the DMA scratch page. */
+    int arm_error;
+    if (g_target == FPKG_TARGET_DEVKIT && firmware == 0x13600000U) {
+        arm_error = kernel_copyin(&offset, fields, 8) != 0 ||
+                    kernel_copyin(&ring_size, fields + 8, 8) != 0 ||
+                    kernel_copyin(&wanted, fields + 0x10, 8) != 0;
+    } else {
+        arm_error = kernel_copyin(&scratch_offset, fields, 8) != 0 ||
+                    kernel_copyin(&ring_size, fields + 8, 8) != 0 ||
+                    kernel_copyin(&wanted, fields + 0x10, 8) != 0 ||
+                    kernel_copyin(&offset, fields, 8) != 0;
+    }
+    if (arm_error ||
         msgbuf_read_mdsr_fields(fields, &observed_offset, &observed_size,
                                &observed_last, NULL) != 0 ||
         observed_offset != offset || observed_size != ring_size ||
